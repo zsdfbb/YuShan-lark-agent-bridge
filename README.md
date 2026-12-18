@@ -48,7 +48,7 @@ Codex 之外新增第三种 agent，会话、权限展示、`/resume`、`/status
 
 YuShan（`ys-coding-agent`）是与 Claude Code、Codex 并列的第三种受支持 agent。把它装到 `PATH` 上，或者用 `LARK_CHANNEL_YUSHAN_BIN` 指向二进制路径，再以 `--agent yushan` 创建或启动 profile。它的会话状态放在 `YUSHAN_SESSIONS_DIR` 目录里，bridge 会把它设成 per-profile 的位置，让不同 profile 的会话历史互相隔离；一般不需要自己配置。
 
-**YuShan 的工具审批恒为自动批准。** 与 Claude Code、Codex 不同，yushan 不支持只读档：无论 `permissions.defaultAccess` / `permissions.maxAccess` 怎么配，工具审批都是 `AutoApprove`。原因是 YuShan 当前没有 sandbox CLI 面，给出窄档只会是假窄档。如果需要只读或限制在工作区内的运行方式，请选 Claude Code 或 Codex。
+**YuShan 的工具审批恒为自动批准。** 与 Claude Code、Codex 不同，yushan 不支持只读档：无论 `permissions.defaultAccess` / `permissions.maxAccess` 怎么配，工具审批都是 `AutoApprove`。bridge 每次 spawn yushan 都会固定带上 `--no-sandbox`，把它自己的命令沙箱关掉 —— bridge 侧没有开关可以打开它。这样做的原因是：yushan 没有把「只读 / 限工作区 / 全权」做成三档 CLI 面，若让沙箱单方面把工作区外的读写挡掉，`/status` 报告的权限档与实际能力就会对不上。如果需要只读或限制在工作区内的运行方式，请选 Claude Code 或 Codex。
 
 ## 安装
 
@@ -242,7 +242,7 @@ bridge 会检查所选目录存在、是目录，并且不是 `/`、Home 根、�
 | `workspace` | `acceptEdits` | `workspace-write` |
 | `read-only` | `plan` | `read-only` |
 
-这张映射表只适用于 Claude Code 和 Codex。yushan 不走它：即使 profile 设成 `read-only`，工具审批仍然是自动批准（`AutoApprove`）。
+这张映射表只适用于 Claude Code 和 Codex。yushan 不走它：即使 profile 设成 `read-only`，工具审批仍然是自动批准（`AutoApprove`），而且每次运行都固定带 `--no-sandbox`。
 
 旧版 `sandbox` 字段（the legacy `sandbox` field）仍可读取。bridge 保存 profile 后，会把该设置迁移为 canonical `permissions`。
 

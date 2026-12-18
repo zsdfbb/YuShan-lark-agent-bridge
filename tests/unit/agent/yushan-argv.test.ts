@@ -3,13 +3,13 @@ import { buildYushanArgs } from '../../../src/agent/yushan/argv.js';
 
 describe('YuShan argv contract', () => {
   it('builds a fresh run argv without --resume', () => {
-    expect(buildYushanArgs({ prompt: 'hello' })).toEqual(['--json', '--', 'hello']);
+    expect(buildYushanArgs({ prompt: 'hello' })).toEqual(['--json', '--no-sandbox', '--', 'hello']);
   });
 
   it('inserts --resume <id> between --json and the terminator', () => {
     expect(
       buildYushanArgs({ sessionId: '1794403057_979860000', prompt: 'hi' }),
-    ).toEqual(['--json', '--resume', '1794403057_979860000', '--', 'hi']);
+    ).toEqual(['--json', '--no-sandbox', '--resume', '1794403057_979860000', '--', 'hi']);
   });
 
   it('keeps the underscore timestamp session id verbatim', () => {
@@ -21,6 +21,23 @@ describe('YuShan argv contract', () => {
   it('always puts --json first', () => {
     expect(buildYushanArgs({ prompt: 'hello' })[0]).toBe('--json');
     expect(buildYushanArgs({ sessionId: 'session-1', prompt: 'hi' })[0]).toBe('--json');
+  });
+
+  it('always disables the agent sandbox before the terminator', () => {
+    // The bridge has no sandbox switch for yushan: its capability pins
+    // `maxAccess: 'full'` / `sandboxSurface: false`, so an inherited
+    // `YUSHAN_SANDBOX=rw` in the parent shell must not re-enable a confinement
+    // the profile never promised.
+    for (const args of [
+      buildYushanArgs({ prompt: 'hello' }),
+      buildYushanArgs({ sessionId: 'session-1', prompt: 'hi' }),
+    ]) {
+      expect(args[1]).toBe('--no-sandbox');
+      expect(args.filter((token) => token === '--no-sandbox')).toHaveLength(1);
+      // It sits in the leading flag region, never after the terminator (where
+      // YuShan would take it as literal task text).
+      expect(args.indexOf('--no-sandbox')).toBeLessThan(args.indexOf('--'));
+    }
   });
 
   it('always emits -- immediately before the prompt', () => {
@@ -46,9 +63,10 @@ describe('YuShan argv contract', () => {
   });
 
   it('omits --resume for an empty or undefined session id', () => {
-    expect(buildYushanArgs({ prompt: 'hi', sessionId: '' })).toEqual(['--json', '--', 'hi']);
+    expect(buildYushanArgs({ prompt: 'hi', sessionId: '' })).toEqual(['--json', '--no-sandbox', '--', 'hi']);
     expect(buildYushanArgs({ prompt: 'hi', sessionId: undefined })).toEqual([
       '--json',
+      '--no-sandbox',
       '--',
       'hi',
     ]);
@@ -56,17 +74,17 @@ describe('YuShan argv contract', () => {
   });
 
   it('passes flag-like prompts through verbatim as task text', () => {
-    expect(buildYushanArgs({ prompt: '--stats' })).toEqual(['--json', '--', '--stats']);
-    expect(buildYushanArgs({ prompt: '--debug' })).toEqual(['--json', '--', '--debug']);
-    expect(buildYushanArgs({ prompt: '--resume' })).toEqual(['--json', '--', '--resume']);
-    expect(buildYushanArgs({ prompt: '--json' })).toEqual(['--json', '--', '--json']);
-    expect(buildYushanArgs({ prompt: '-foo 任务' })).toEqual(['--json', '--', '-foo 任务']);
+    expect(buildYushanArgs({ prompt: '--stats' })).toEqual(['--json', '--no-sandbox', '--', '--stats']);
+    expect(buildYushanArgs({ prompt: '--debug' })).toEqual(['--json', '--no-sandbox', '--', '--debug']);
+    expect(buildYushanArgs({ prompt: '--resume' })).toEqual(['--json', '--no-sandbox', '--', '--resume']);
+    expect(buildYushanArgs({ prompt: '--json' })).toEqual(['--json', '--no-sandbox', '--', '--json']);
+    expect(buildYushanArgs({ prompt: '-foo 任务' })).toEqual(['--json', '--no-sandbox', '--', '-foo 任务']);
   });
 
   it('keeps multi-line and spaced prompts as one unsplit token', () => {
     const prompt = 'a b\nc';
     const args = buildYushanArgs({ prompt });
-    expect(args).toHaveLength(3);
+    expect(args).toHaveLength(4);
     expect(args[args.length - 1]).toBe(prompt);
   });
 
@@ -84,7 +102,7 @@ describe('YuShan argv contract', () => {
     const prompt = 'x'.repeat(200 * 1024);
     const args = buildYushanArgs({ sessionId: 'session-1', prompt });
     expect(args[args.length - 1]).toBe(prompt);
-    expect(args).toHaveLength(5);
+    expect(args).toHaveLength(6);
   });
 
   describe('unsafe session ids', () => {
@@ -94,13 +112,14 @@ describe('YuShan argv contract', () => {
     it.each(['-rf', '--resume', '--json', '-', '  spaces  ', 'has space', '']) (
       'drops %j instead of letting it shift the argv',
       (sessionId) => {
-        expect(buildYushanArgs({ sessionId, prompt: 'hi' })).toEqual(['--json', '--', 'hi']);
+        expect(buildYushanArgs({ sessionId, prompt: 'hi' })).toEqual(['--json', '--no-sandbox', '--', 'hi']);
       },
     );
 
     it('accepts the real timestamp_nanos shape', () => {
       expect(buildYushanArgs({ sessionId: '1794403057_979860000', prompt: 'hi' })).toEqual([
         '--json',
+        '--no-sandbox',
         '--resume',
         '1794403057_979860000',
         '--',

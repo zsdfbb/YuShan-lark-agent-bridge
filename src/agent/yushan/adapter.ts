@@ -5,8 +5,15 @@ import { log } from '../../core/logger';
 import { mergeProcessEnv, spawnProcess, type SpawnedProcessByStdio } from '../../platform/spawn';
 import { SpawnFailed } from '../../runtime/errors';
 import { buildLarkChannelEnv, type LarkChannelEnvContext } from '../lark-channel-env';
+import { prefixBridgeSystemPrompt } from '../bridge-system-prompt';
 import { checkAgentAvailability, type AgentAvailability } from '../preflight';
-import type { AgentAdapter, AgentEvent, AgentRun, AgentRunOptions } from '../types';
+import type {
+  AgentAdapter,
+  AgentBotIdentity,
+  AgentEvent,
+  AgentRun,
+  AgentRunOptions,
+} from '../types';
 import { buildYushanArgs } from './argv';
 import { YushanTranslator, type YushanFinishReason } from './translate';
 
@@ -85,6 +92,7 @@ export class YushanAdapter implements AgentAdapter {
   private readonly profileStateDir: string;
   private readonly defaultStopGraceMs: number;
   private readonly larkChannel: LarkChannelEnvContext | undefined;
+  private botIdentity: AgentBotIdentity | undefined;
 
   constructor(opts: YushanAdapterOptions) {
     this.binary = opts.binary;
@@ -95,6 +103,15 @@ export class YushanAdapter implements AgentAdapter {
     // tool calls, and killing it earlier leaves a half-written session file.
     this.defaultStopGraceMs = Math.max(opts.stopGraceMs ?? 5000, MIN_STOP_GRACE_MS);
     this.larkChannel = opts.larkChannel;
+  }
+
+  /**
+   * Late-bound bot identity, same contract as the claude/codex adapters: the
+   * channel calls this once the WS handshake resolves `/open-apis/bot/v3/info`,
+   * so the injected bridge system prompt can state "this open_id is you".
+   */
+  setBotIdentity(identity: AgentBotIdentity): void {
+    this.botIdentity = identity;
   }
 
   async isAvailable(): Promise<boolean> {
@@ -129,7 +146,17 @@ export class YushanAdapter implements AgentAdapter {
 
     // The prompt is one argv token (YuShan has no stdin task channel), so
     // `opts.images` is unused: attachments reach the model as prompt text refs.
-    const args = buildYushanArgs({ sessionId: opts.sessionId, prompt: opts.prompt });
+    //
+    // The bridge system prompt is prefixed onto that same token — the
+    // `stdin-prefix` semantics declared by `yushanCapability`, since YuShan has
+    // no `--append-system-prompt` flag and a `.yushan/SYSTEM.md` file would
+    // short-circuit its own prompt assembly entirely. `--` in the argv keeps a
+    // leading `-` (in `bridge_context` JSON or the user text) from being parsed
+    // as a flag, and the prompt is one token regardless of length.
+    const args = buildYushanArgs({
+      sessionId: opts.sessionId,
+      prompt: prefixBridgeSystemPrompt(opts.prompt, this.botIdentity),
+    });
     const child = spawnProcess(this.binary, args, {
       cwd: opts.cwd,
       env: mergeProcessEnv(
@@ -149,6 +176,7 @@ export class YushanAdapter implements AgentAdapter {
       hasSession: Boolean(opts.sessionId),
       promptChars: opts.prompt.length,
       model: opts.model,
+      hasIdentity: Boolean(this.botIdentity?.openId),
     });
 
     const stderrChunks: Buffer[] = [];

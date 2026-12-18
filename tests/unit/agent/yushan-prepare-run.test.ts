@@ -17,6 +17,7 @@ import {
   buildYushanEnv,
   YushanAdapter,
 } from '../../../src/agent/yushan/adapter';
+import { buildBridgeSystemPrompt, prefixBridgeSystemPrompt } from '../../../src/agent/bridge-system-prompt';
 import type { AgentEvent } from '../../../src/agent/types';
 
 interface FakeChild extends EventEmitter {
@@ -64,13 +65,18 @@ beforeEach(() => {
 });
 
 describe('YushanAdapter argv', () => {
-  it('always emits --json, the -- terminator and the prompt as one token', () => {
+  it('always emits --json, --no-sandbox, the -- terminator and the prompt as one token', () => {
     spawnMock.spawnProcess.mockReturnValue(fakeChild());
 
     adapter().run({ runId: 'r1', prompt: 'hi', cwd: '/tmp' });
 
     expect(spawnMock.spawnProcess).toHaveBeenCalledTimes(1);
-    expect(spawnArgs()).toEqual(['--json', '--', 'hi']);
+    expect(spawnArgs()).toEqual([
+      '--json',
+      '--no-sandbox',
+      '--',
+      prefixBridgeSystemPrompt('hi', undefined),
+    ]);
   });
 
   it('resumes with --resume <id> ahead of the terminator when a sessionId is given', () => {
@@ -78,7 +84,48 @@ describe('YushanAdapter argv', () => {
 
     adapter().run({ runId: 'r1', prompt: 'hi', cwd: '/tmp', sessionId: 's1' });
 
-    expect(spawnArgs()).toEqual(['--json', '--resume', 's1', '--', 'hi']);
+    expect(spawnArgs()).toEqual([
+      '--json',
+      '--no-sandbox',
+      '--resume',
+      's1',
+      '--',
+      prefixBridgeSystemPrompt('hi', undefined),
+    ]);
+  });
+});
+
+describe('YushanAdapter system prompt wiring', () => {
+  // YuShan has no `--append-system-prompt` flag and `.yushan/SYSTEM.md` would
+  // short-circuit its own prompt assembly, so the bridge prompt rides the same
+  // argv token as the task — the `stdin-prefix` semantics declared by
+  // `yushanCapability`.
+  it('prefixes the identity-aware bridge system prompt onto the task token', () => {
+    spawnMock.spawnProcess.mockReturnValue(fakeChild());
+    const a = adapter();
+    a.setBotIdentity({ openId: 'ou_bot_self', name: 'Bridge' });
+
+    a.run({ runId: 'r1', prompt: 'hi', cwd: '/tmp' });
+
+    const args = spawnArgs();
+    expect(args[args.length - 1]).toBe(
+      prefixBridgeSystemPrompt('hi', { openId: 'ou_bot_self', name: 'Bridge' }),
+    );
+    expect(args[args.length - 1]).toContain(buildBridgeSystemPrompt({ openId: 'ou_bot_self', name: 'Bridge' }));
+    expect(args[args.length - 1]).toContain('ou_bot_self');
+    // The prompt still lands after the terminator, so a leading `-` in the
+    // bridge_context JSON or the user text cannot be parsed as a flag.
+    expect(args.indexOf('--')).toBe(args.length - 2);
+  });
+
+  it('falls back to the base system prompt when no identity was set', () => {
+    spawnMock.spawnProcess.mockReturnValue(fakeChild());
+
+    adapter().run({ runId: 'r1', prompt: 'hi', cwd: '/tmp' });
+
+    const args = spawnArgs();
+    expect(args[args.length - 1]).toBe(prefixBridgeSystemPrompt('hi', undefined));
+    expect(args[args.length - 1]).toContain(buildBridgeSystemPrompt(undefined));
   });
 });
 
