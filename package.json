@@ -17,7 +17,7 @@
   },
   "homepage": "https://github.com/zarazhangrui/feishu-claude-code-bridge#readme",
   "bin": {
-    "lark-channel-bridge": "./bin/lark-channel-bridge.mjs"
+    "ys-lark-channel": "./bin/ys-lark-channel.mjs"
   },
   "exports": {
     ".": {
